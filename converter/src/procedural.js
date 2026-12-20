@@ -197,3 +197,33 @@ export function buildProceduralClip(slotId, vrm) {
 
   return new THREE.AnimationClip(`procedural_${slotId}`, def.duration, tracks);
 }
+
+/**
+ * Pose the back (left) arm stretched straight forward with a closed hand, used to bake the wand arm.
+ * Only the normalized arm/finger bones are touched; vrm.update() applies them.
+ */
+export function armHoldPose(vrm) {
+  const isVRM0 = vrm.meta?.metaVersion === '0';
+  const set = (bone, deg) => {
+    const node = vrm.humanoid.getNormalizedBoneNode(bone);
+    if (!node) return;
+    _e.set(deg[0] * D, deg[1] * D, deg[2] * D, 'XYZ');
+    _q.setFromEuler(_e);
+    if (isVRM0) { _q.x = -_q.x; _q.z = -_q.z; }
+    node.quaternion.copy(_q);
+  };
+  // T-pose left arm points +X; rotating -90 deg around Y points it forward (+Z), palm facing down
+  set('leftUpperArm', [0, -90, 0]);
+  set('leftLowerArm', [0, 0, 0]);
+  // closed fist, palm down, thumb folded over the fingers
+  set('leftHand', [0, 0, -10]);
+  for (const f of ['Index', 'Middle', 'Ring', 'Little']) {
+    set(`left${f}Proximal`, [0, 0, -80]);
+    set(`left${f}Intermediate`, [0, 0, -90]);
+    set(`left${f}Distal`, [0, 0, -60]);
+  }
+  set('leftThumbMetacarpal', [0, 20, -10]);
+  set('leftThumbProximal', [0, 35, -25]);
+  set('leftThumbDistal', [0, 30, -20]);
+  vrm.update(0);
+}

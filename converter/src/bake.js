@@ -1,6 +1,21 @@
 // Renders every animation slot of the avatar into frames (one image per layer per frame).
 import * as THREE from 'three';
-import { applyLayer, LAYER_BODY, LAYER_HAIR, LAYER_CLOTH } from './avatar.js';
+import { applyLayer, LAYER_BODY, LAYER_HAIR, LAYER_CLOTH, LAYER_ARM } from './avatar.js';
+import { scaleImage } from './pack.js';
+import { armHoldPose } from './procedural.js';
+
+// Physics shape variants: the hair/cloth layers are baked again with a steady force on the spring bones,
+// so in game the mod can blend toward "blown back", "blown forward", "lifted" and "pulled down" shapes.
+// Directions are in bake space: the avatar faces +X (screen right), +Y is up.
+export const VARIANTS = [
+  { id: 'back', dir: [-1, 0.15, 0] },
+  { id: 'front', dir: [1, 0.15, 0] },
+  { id: 'up', dir: [0, 1, 0] },
+  { id: 'down', dir: [0, -1, 0] },
+];
+export const VARIANT_SCALE = 0.7; // variants are stored a bit smaller to save atlas space
+const FORCE_BASE = 0.18;
+const FORCE_STIFF = 0.25;
 
 const SUPERSAMPLE = 2;
 const SIM_DT = 1 / 60;
@@ -12,7 +27,9 @@ export class Baker {
    *  heightPx: avatar height in output pixels
    *  yawDeg: how much the avatar is turned toward the viewer (0 = pure side view)
    */
-  constructor({ vrm, splits, heightM, heightPx, yawDeg, physicsLayers }) {
+  constructor({ vrm, splits, heightM, heightPx, yawDeg, physicsLayers, variants = true, arm = false }) {
+    this.variants = variants;
+    this.arm = arm && splits.layerHasContent[LAYER_ARM];
     this.vrm = vrm;
     this.splits = splits;
     this.heightM = heightM;
@@ -77,14 +94,15 @@ export class Baker {
     const r = this.renderer;
     r.setClearColor(clearColor, 1);
     r.clear(true, true, true);
-    if (layer !== LAYER_BODY) {
-      // depth pre-pass with the whole avatar so hidden parts of this layer are not drawn
-      applyLayer(this.splits, -1);
+    if (layer === LAYER_HAIR || layer === LAYER_CLOTH) {
+      // depth pre-pass with the avatar (without the separately drawn arm) so hidden parts of this layer are not drawn
+      applyLayer(this.splits, this.arm ? [LAYER_BODY, LAYER_HAIR, LAYER_CLOTH] : -1);
       for (const m of this.materials) m.colorWrite = false;
       r.render(this.scene, this.camera);
       for (const m of this.materials) m.colorWrite = true;
     }
-    applyLayer(this.splits, layer);
+    if (layer === LAYER_BODY && !this.arm && !this.physicsLayers) applyLayer(this.splits, -1);
+    else applyLayer(this.splits, layer);
     r.render(this.scene, this.camera);
     const gl = r.getContext();
     gl.readPixels(0, 0, this.outW * SUPERSAMPLE, this.outH * SUPERSAMPLE, gl.RGBA, gl.UNSIGNED_BYTE, buf);
@@ -149,6 +167,37 @@ export class Baker {
     return Math.round(-(v.y - this.holder.position.y) * this.ppm);
   }
 
+  _boneXY(name) {
+    const node = this.vrm.humanoid.getRawBoneNode(name);
+    if (!node) return null;
+    const v = new THREE.Vector3();
+    node.getWorldPosition(v);
+    return [Math.round((v.x - this.holder.position.x) * this.ppm), Math.round(-(v.y - this.holder.position.y) * this.ppm)];
+  }
+
+  // add a steady force to every hair/cloth spring joint (null = restore)
+  _setSpringForce(dir) {
+    const mgr = this.vrm.springBoneManager;
+    if (!mgr) return;
+    if (!this._springOrig) {
+      this._springOrig = new Map();
+      for (const j of mgr.joints) this._springOrig.set(j, { dir: j.settings.gravityDir.clone(), power: j.settings.gravityPower });
+    }
+    const f = new THREE.Vector3();
+    for (const [j, o] of this._springOrig) {
+      if (!dir) {
+        j.settings.gravityDir.copy(o.dir);
+        j.settings.gravityPower = o.power;
+        continue;
+      }
+      // strength relative to the joint stiffness so stiff and floppy parts both bend visibly
+      const strength = FORCE_BASE + j.settings.stiffness * FORCE_STIFF;
+      f.set(dir[0], dir[1], dir[2]).normalize().multiplyScalar(strength).addScaledVector(o.dir, o.power);
+      j.settings.gravityPower = f.length();
+      j.settings.gravityDir.copy(f.normalize());
+    }
+  }
+
   _setCamera() {
     this.camera.position.set(this.holder.position.x, this.holder.position.y, 10);
     this.camera.updateMatrixWorld();
@@ -164,9 +213,9 @@ export class Baker {
   }
 
   /**
-   * Bake one clip. Returns frames: [{layers:[img|null x3], pivots:[hairPivotY, clothPivotY]}]
+   * Simulate a clip from its start and call capture(frameIndex) at every output frame.
    */
-  async bakeClip(clip, { fps, loop, vel = [0, 0], onFrame }) {
+  async _runClip(clip, { fps, loop, vel, onFrame }, capture) {
     const vrm = this.vrm;
     vrm.humanoid.resetNormalizedPose();
     this.holder.position.set(0, 0, 0);
@@ -181,7 +230,6 @@ export class Baker {
     vrm.springBoneManager?.reset();
 
     const duration = Math.max(clip.duration, 1 / fps);
-    // warm up the hair physics
     if (loop) {
       const warm = Math.max(1.5, duration * 2);
       const loops = Math.ceil(warm / duration);
@@ -195,7 +243,6 @@ export class Baker {
     }
 
     const count = loop ? Math.max(1, Math.round(duration * fps)) : Math.max(1, Math.floor(duration * fps) + 1);
-    const frames = [];
     for (let f = 0; f < count; f++) {
       if (f > 0) {
         const span = 1 / fps;
@@ -204,18 +251,90 @@ export class Baker {
       }
       this._setCamera();
       this.vrm.scene.updateMatrixWorld(true);
-      const layers = [this._captureLayer(LAYER_BODY), null, null];
-      if (this.physicsLayers) {
-        if (this.splits.layerHasContent[LAYER_HAIR]) layers[1] = this._captureLayer(LAYER_HAIR);
-        if (this.splits.layerHasContent[LAYER_CLOTH]) layers[2] = this._captureLayer(LAYER_CLOTH);
-      }
-      frames.push({ layers, pivots: [this._boneY('head'), this._boneY('hips')] });
+      capture(f);
       applyLayer(this.splits, -1);
       if (onFrame) await onFrame(f, count);
     }
     mixer.stopAllAction();
     mixer.uncacheRoot(vrm.scene);
     vrm.humanoid.resetNormalizedPose();
+    return count;
+  }
+
+  /**
+   * Bake one clip. Returns frames:
+   * [{ layers:[body, hair, cloth], pivots:[hairPivotY, clothPivotY], shoulder:[x,y]|null,
+   *    variants:{ hair:[back,front,up,down], cloth:[...] } }]
+   */
+  async bakeClip(clip, { fps, loop, vel = [0, 0], onFrame }) {
+    const frames = [];
+    const hasHair = this.physicsLayers && this.splits.layerHasContent[LAYER_HAIR];
+    const hasCloth = this.physicsLayers && this.splits.layerHasContent[LAYER_CLOTH];
+    const doVariants = this.variants && (hasHair || hasCloth) && this.vrm.springBoneManager;
+    const passes = 1 + (doVariants ? VARIANTS.length : 0);
+    let pass = 0;
+    const progress = onFrame ? async (f, n) => onFrame(pass * n + f, n * passes) : null;
+
+    await this._runClip(clip, { fps, loop, vel, onFrame: progress }, (f) => {
+      const layers = [this._captureLayer(LAYER_BODY), null, null];
+      if (hasHair) layers[1] = this._captureLayer(LAYER_HAIR);
+      if (hasCloth) layers[2] = this._captureLayer(LAYER_CLOTH);
+      frames.push({
+        layers,
+        pivots: [this._boneY('head'), this._boneY('hips')],
+        shoulder: this.arm ? this._boneXY('leftUpperArm') : null,
+        variants: { hair: [], cloth: [] },
+      });
+    });
+
+    if (doVariants) {
+      for (let vi = 0; vi < VARIANTS.length; vi++) {
+        pass = vi + 1;
+        this._setSpringForce(VARIANTS[vi].dir);
+        try {
+          await this._runClip(clip, { fps, loop, vel, onFrame: progress }, (f) => {
+            const fr = frames[f];
+            if (!fr) return;
+            const shrink = (im) => (im ? scaleImage(im, VARIANT_SCALE) : null);
+            fr.variants.hair[vi] = hasHair ? shrink(this._captureLayer(LAYER_HAIR)) : null;
+            fr.variants.cloth[vi] = hasCloth ? shrink(this._captureLayer(LAYER_CLOTH)) : null;
+          });
+        } finally {
+          this._setSpringForce(null);
+        }
+      }
+    }
     return frames;
+  }
+
+  /**
+   * Bake the back arm once, stretched forward with a closed hand.
+   * Returns { img (offsets relative to the shoulder), hand:[x,y] relative to the shoulder } or null.
+   */
+  bakeArm() {
+    if (!this.arm) return null;
+    const vrm = this.vrm;
+    vrm.humanoid.resetNormalizedPose();
+    this.holder.position.set(0, 0, 0);
+    this.holder.updateMatrixWorld(true);
+    armHoldPose(vrm);
+    vrm.springBoneManager?.reset();
+    for (let i = 0; i < 90; i++) vrm.update(SIM_DT); // let sleeve physics settle
+    this._setCamera();
+    vrm.scene.updateMatrixWorld(true);
+    const shoulder = this._boneXY('leftUpperArm');
+    const handA = this._boneXY('leftHand');
+    const handB = this._boneXY('leftMiddleProximal') || handA;
+    const img = this._captureLayer(LAYER_ARM);
+    applyLayer(this.splits, -1);
+    vrm.humanoid.resetNormalizedPose();
+    vrm.update(0);
+    if (!img || !shoulder || !handA) return null;
+    // grip point: between the wrist and the knuckles
+    const grip = [(handA[0] + handB[0]) / 2 - shoulder[0], (handA[1] + handB[1]) / 2 - shoulder[1]];
+    // _captureLayer offsets are relative to the feet anchor; make them relative to the shoulder
+    img.ox -= shoulder[0];
+    img.oy -= shoulder[1];
+    return { img, hand: grip };
   }
 }

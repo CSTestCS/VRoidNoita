@@ -3,7 +3,7 @@ import { loadVRM, measureAvatar, classifySpringBones, buildLayerSplits, applyLay
 import { parseFBX, retargetMixamo } from './mixamo.js';
 import { buildProceduralClip, PROCEDURAL_SLOTS } from './procedural.js';
 import { SLOTS, SLOT_BY_ID, guessSlot } from './slots.js';
-import { Baker } from './bake.js';
+import { Baker, VARIANT_SCALE } from './bake.js';
 import { scaleImage, planAtlas, renderAtlas, buildLua, totalArea } from './pack.js';
 
 const $ = (id) => document.getElementById(id);
@@ -137,9 +137,11 @@ function drawBakedPreview(dt) {
   const wpx = Math.min(h * 0.55, 420) / gameH; // screen pixels per Noita world pixel in this preview
   const s = (gameH * wpx) / b.heightPx;
   const ax = w / 2, ay = groundY;
-  for (let l = 0; l < 3; l++) {
-    const im = fr.layers[l];
-    if (!im) continue;
+  const toDraw = [];
+  // the wand arm (held straight forward here; in game it turns toward the wand)
+  if (b.arm && fr.shoulder) toDraw.push({ im: b.arm.img, bx: fr.shoulder[0], by: fr.shoulder[1] });
+  for (let l = 0; l < 3; l++) if (fr.layers[l]) toDraw.push({ im: fr.layers[l], bx: 0, by: 0 });
+  for (const { im, bx, by } of toDraw) {
     if (!im.bitmap) {
       const cv = document.createElement('canvas');
       cv.width = im.w; cv.height = im.h;
@@ -148,7 +150,7 @@ function drawBakedPreview(dt) {
     }
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
-    g.drawImage(im.bitmap, ax + im.ox * s, ay + im.oy * s, im.w * s, im.h * s);
+    g.drawImage(im.bitmap, ax + (bx + im.ox) * s, ay + (by + im.oy) * s, im.w * s, im.h * s);
   }
   // vanilla wizard silhouette for scale
   g.fillStyle = 'rgba(180,140,255,0.25)';
@@ -300,9 +302,14 @@ async function build({ install = true } = {}) {
     if (preview.mixer) { preview.mixer.stopAllAction(); preview.mixer.uncacheRoot(vrm.scene); preview.mixer = null; }
     preview.holder.remove(vrm.scene);
 
-    const boneLayer = classifySpringBones(vrm, { enabled: physics });
+    const wandArm = $('wandArm').checked;
+    const physVariants = physics && $('physVariants').checked;
+    const boneLayer = classifySpringBones(vrm, { enabled: physics, arm: wandArm });
     const splits = buildLayerSplits(vrm, boneLayer);
-    baker = new Baker({ vrm, splits, heightM: state.avatar.heightM, heightPx, yawDeg: Number($('yaw').value), physicsLayers: physics });
+    baker = new Baker({
+      vrm, splits, heightM: state.avatar.heightM, heightPx, yawDeg: Number($('yaw').value),
+      physicsLayers: physics, variants: physVariants, arm: wandArm,
+    });
 
     const jobs = SLOTS.map((s) => ({ slot: s, clip: clipForSlot(s.id) })).filter((j) => j.clip);
     if (!jobs.find((j) => j.slot.id === 'idle')) throw new Error('The "Idle" slot needs an animation.');
@@ -322,6 +329,9 @@ async function build({ install = true } = {}) {
       anims[job.slot.id] = { fps: clipFps, loop: job.slot.loop, vel: job.slot.vel, frames };
       done++;
     }
+    setStatus('Rendering the wand arm ...');
+    await tick();
+    const arm = baker.bakeArm();
     baker.dispose();
     baker = null;
     applyLayer(splits, -1);
@@ -329,29 +339,45 @@ async function build({ install = true } = {}) {
     // atlas
     setStatus('Packing the sprite atlas ...');
     await tick();
-    const collect = () => {
+    const collect = (an, ar) => {
       const list = [];
-      for (const a of Object.values(anims)) for (const f of a.frames) for (const im of f.layers) if (im) list.push(im);
+      const add = (im) => { if (im) list.push(im); };
+      for (const a of Object.values(an)) {
+        for (const f of a.frames) {
+          f.layers.forEach(add);
+          f.variants.hair.forEach(add);
+          f.variants.cloth.forEach(add);
+        }
+      }
+      if (ar) add(ar.img);
       return list;
     };
-    let images = collect();
+    const sc = (im, k) => (im ? scaleImage(im, k) : null);
+    const scaleAll = (k) => {
+      const out = {};
+      for (const [key, a] of Object.entries(anims)) {
+        out[key] = { ...a, frames: a.frames.map((f) => ({
+          layers: f.layers.map((im) => sc(im, k)),
+          pivots: f.pivots.map((p) => (p == null ? null : Math.round(p * k))),
+          shoulder: f.shoulder ? f.shoulder.map((v) => Math.round(v * k)) : null,
+          variants: { hair: f.variants.hair.map((im) => sc(im, k)), cloth: f.variants.cloth.map((im) => sc(im, k)) },
+        })) };
+      }
+      return out;
+    };
+    let images = collect(anims, arm);
     let factor = 1;
     const cap = maxAtlas * maxAtlas * 0.8;
     const area = totalArea(images);
     if (area > cap) factor = Math.sqrt(cap / area);
     let plan = null;
     let finalAnims = anims;
+    let finalArm = arm;
     for (let attempt = 0; attempt < 12; attempt++) {
       if (factor < 0.999) {
-        finalAnims = {};
-        for (const [k, a] of Object.entries(anims)) {
-          finalAnims[k] = { ...a, frames: a.frames.map((f) => ({
-            layers: f.layers.map((im) => (im ? scaleImage(im, factor) : null)),
-            pivots: f.pivots.map((p) => (p == null ? null : Math.round(p * factor))),
-          })) };
-        }
-        images = [];
-        for (const a of Object.values(finalAnims)) for (const f of a.frames) for (const im of f.layers) if (im) images.push(im);
+        finalAnims = scaleAll(factor);
+        finalArm = arm ? { img: scaleImage(arm.img, factor), hand: arm.hand.map((v) => v * factor) } : null;
+        images = collect(finalAnims, finalArm);
       }
       plan = planAtlas(images, maxAtlas);
       if (plan) break;
@@ -370,9 +396,9 @@ async function build({ install = true } = {}) {
       name: $('avatarName').value || state.avatar.title,
       author: state.avatar.author,
       atlasPath: 'mods/vroid_avatar/files/avatar_atlas.png',
-      plan, heightPx: finalHeightPx, defaultHeight: Number($('gameHeight').value), anims: finalAnims, images,
+      plan, heightPx: finalHeightPx, defaultHeight: Number($('gameHeight').value), anims: finalAnims, images, arm: finalArm, variantScale: VARIANT_SCALE,
     });
-    state.baked = { anims: finalAnims, plan, heightPx: finalHeightPx, pngBlob, lua, factor };
+    state.baked = { anims: finalAnims, arm: finalArm, plan, heightPx: finalHeightPx, pngBlob, lua, factor };
     preview.mode = 'baked';
     preview.bakedTime = 0;
     $('previewLabel').textContent = 'In-game look (the frames that were installed)';
@@ -515,7 +541,7 @@ function init() {
   $('browse').addEventListener('click', browseNoita);
   $('mode3d').addEventListener('click', () => { preview.mode = '3d'; updateModeButtons(); playPreview(state.previewSlot); });
   $('modeBaked').addEventListener('click', () => { if (state.baked) { preview.mode = 'baked'; preview.bakedTime = 0; updateModeButtons(); } });
-  for (const id of ['quality', 'fps', 'yaw', 'physics', 'maxAtlas']) $(id).addEventListener('change', () => { state.baked = null; updateButtons(); });
+  for (const id of ['quality', 'fps', 'yaw', 'physics', 'physVariants', 'wandArm', 'maxAtlas']) $(id).addEventListener('change', () => { state.baked = null; updateButtons(); });
   $('yaw').addEventListener('input', () => { $('yawValue').textContent = $('yaw').value + '°'; });
   updateButtons();
   initBackend();

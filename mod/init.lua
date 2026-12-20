@@ -185,6 +185,8 @@ local function refresh_settings()
 	S.flip_v        = setting( "flip_vertical", false )
 	S.debug         = setting( "debug_box", false )
 	S.opacity       = ( tonumber( setting( "opacity", 100 ) ) or 100 ) / 100
+	S.wand_arm      = setting( "wand_arm", true )
+	S.move_wand     = setting( "move_wand", true )
 end
 
 -- =====================================================================================================
@@ -281,6 +283,9 @@ local state = {
 	anim = nil, anim_start = 0,
 	last_x = nil, last_y = nil, vx = 0, vy = 0,
 	sway = { { x = 0, y = 0, vx = 0, vy = 0 }, { x = 0, y = 0, vx = 0, vy = 0 } },
+	phys = { { x = 0, y = 0, vx = 0, vy = 0 }, { x = 0, y = 0, vx = 0, vy = 0 } },
+	last_facing = 1,
+	arm_angle = nil,
 	texture_bound = false,
 	was_visible = false,
 }
@@ -323,6 +328,73 @@ end
 
 local function clamp( v, a, b ) if v < a then return a elseif v > b then return b end return v end
 
+-- a bouncier spring for the physics shapes (lets hair overshoot and settle like the cape)
+local function step_phys( s, tx, ty, dt, k, d )
+	s.vx = s.vx + ( ( tx - s.x ) * k - s.vx * d ) * dt
+	s.vy = s.vy + ( ( ty - s.y ) * k - s.vy * d ) * dt
+	s.x = clamp( s.x + s.vx * dt, -1.3, 1.3 )
+	s.y = clamp( s.y + s.vy * dt, -1.3, 1.3 )
+end
+
+-- world position of the item in the player's hands, or nil
+local function get_held_item_pos( player )
+	local inv = EntityGetFirstComponentIncludingDisabled( player, "Inventory2Component" )
+	if not inv then return nil end
+	local item = ComponentGetValue2( inv, "mActiveItem" )
+	if not item or item == 0 or not EntityGetIsAlive( item ) then return nil end
+	local ix, iy = EntityGetTransform( item )
+	return ix, iy
+end
+
+-- Move the game's own arm anchor (where the wand and its projectiles come from) onto the avatar's shoulder.
+-- Feedback loop on the HotspotComponent offset; if it turns out the offset does nothing, give up and restore it.
+local arm_root = { comp = nil, ox = 0, oy = 0, cur_x = 0, cur_y = 0, frames = 0, err0 = nil, failed = false }
+
+local function find_arm_entity( player )
+	for _, child in ipairs( EntityGetAllChildren( player ) or {} ) do
+		if EntityGetName( child ) == "arm_r" or EntityHasTag( child, "player_arm_r" ) then return child end
+	end
+	return nil
+end
+
+local function restore_arm_root()
+	if arm_root.comp then
+		pcall( ComponentSetValue2, arm_root.comp, "offset", arm_root.ox, arm_root.oy )
+		arm_root.cur_x, arm_root.cur_y = arm_root.ox, arm_root.oy
+	end
+end
+
+local function move_arm_root( player, want_x, want_y, sx )
+	if arm_root.failed then return end
+	local comp = EntityGetFirstComponentIncludingDisabled( player, "HotspotComponent", "right_arm_root" )
+	local arm_e = find_arm_entity( player )
+	if not comp or not arm_e then return end
+	if comp ~= arm_root.comp then
+		local ox, oy = ComponentGetValue2( comp, "offset" )
+		arm_root = { comp = comp, ox = ox or 0, oy = oy or 0, cur_x = ox or 0, cur_y = oy or 0, frames = 0, err0 = nil, failed = false }
+	end
+	local rx, ry = EntityGetTransform( arm_e )
+	local ex, ey = want_x - rx, want_y - ry
+	local err = math.sqrt( ex * ex + ey * ey )
+	arm_root.frames = arm_root.frames + 1
+	if arm_root.frames == 3 then arm_root.err0 = err end
+	if arm_root.frames == 40 and arm_root.err0 and arm_root.err0 > 1.5 and err > arm_root.err0 * 0.6 then
+		print( TAG .. "the wand anchor could not be moved (" .. string.format( "%.1f", err ) .. " px off), using arm reach instead" )
+		restore_arm_root()
+		arm_root.failed = true
+		return
+	end
+	local fx = ( sx and sx < 0 ) and -1 or 1
+	arm_root.cur_x = clamp( arm_root.cur_x + ex * fx * 0.5, arm_root.ox - 12, arm_root.ox + 12 )
+	arm_root.cur_y = clamp( arm_root.cur_y + ey * 0.5, arm_root.oy - 12, arm_root.oy + 12 )
+	ComponentSetValue2( comp, "offset", arm_root.cur_x, arm_root.cur_y )
+end
+
+local function angle_lerp( a, b, t )
+	local d = ( b - a + math.pi ) % ( 2 * math.pi ) - math.pi
+	return a + d * t
+end
+
 local function layer_rect( fr, base, ax, ay, scale, facing, aw, ah )
 	local x, y, w, h, ox, oy = fr[base], fr[base+1], fr[base+2], fr[base+3], fr[base+4], fr[base+5]
 	if w == nil or w <= 0 or h <= 0 then
@@ -348,6 +420,7 @@ local function update_avatar()
 	if not player or not S.enabled then
 		if state.was_visible then disable_avatar() end
 		if player and not S.enabled then
+			restore_arm_root()
 			set_sprite_alpha( player, 1 )
 			set_arm_alpha( player, 1 )
 			update_cape( player )
@@ -404,14 +477,53 @@ local function update_avatar()
 	local r1 = { layer_rect( fr, 7, ax, ay, scale, facing, aw, ah ) }
 	local r2 = { layer_rect( fr, 13, ax, ay, scale, facing, aw, ah ) }
 
-	-- physics layers: spring towards a displacement opposite to the movement that was not already baked in
+	-- ---- physics ----
+	-- movement that was not already part of the baked animation pushes hair / skirt around
 	local baked_vx = ( anim.vx or 0 ) * S.height * facing
 	local baked_vy = ( anim.vy or 0 ) * S.height
 	local rel_vx = state.vx - baked_vx
 	local rel_vy = state.vy - baked_vy
+	local ref = S.height * 3.0 -- "fast" speed in world units per second (about 3 body heights)
+
+	-- force direction in world space (x right, y down): opposite to the movement
+	local fx = clamp( -rel_vx / ref, -1, 1 )
+	local fy = clamp( -rel_vy / ( ref * 1.4 ), -1, 1 )
+	-- turning around throws the hair the other way
+	if facing ~= state.last_facing then
+		for i = 1, 2 do state.phys[i].vx = state.phys[i].vx - facing * 6 end
+		state.last_facing = facing
+	end
+	step_phys( state.phys[1], fx, fy, dt, 60, 5.5 )
+	step_phys( state.phys[2], fx * 0.8, fy * 0.8, dt, 75, 6.5 )
+
+	-- shape variant weights: h < 0 blown backward, h > 0 forward; v < 0 lifted, v > 0 hanging down
+	local frame_variant_scale = AVATAR.variant_scale or 0.7
+	local function variant_rects( p, hbase, vbase )
+		local h = p.x * facing * S.sway
+		local v = p.y * S.sway
+		-- small forces keep the neutral shape (avoids faint ghost copies), then ease in
+		local function curve( x ) x = clamp( ( math.abs( x ) - 0.12 ) / 0.75, 0, 1 ) return x * x * ( 3 - 2 * x ) end
+		local wh = curve( h )
+		local wv = curve( v )
+		local hb = hbase + ( h < 0 and 0 or 6 )   -- back / front
+		local vb = vbase + ( v < 0 and 12 or 18 ) -- up / down
+		local rh = { layer_rect( fr, hb, ax, ay, scale / frame_variant_scale, facing, aw, ah ) }
+		local rv = { layer_rect( fr, vb, ax, ay, scale / frame_variant_scale, facing, aw, ah ) }
+		if rh[3] <= rh[1] then wh = 0 end
+		if rv[3] <= rv[1] then wv = 0 end
+		local sum = wh + wv
+		if sum > 0.9 then wh, wv = wh * 0.9 / sum, wv * 0.9 / sum end
+		return rh, rv, wh, wv
+	end
+	local r1h, r1v, w1h, w1v = variant_rects( state.phys[1], 23, 23 )
+	local r2h, r2v, w2h, w2v = variant_rects( state.phys[2], 47, 47 )
+	local has_variants = fr[25] ~= nil and ( fr[25] > 0 or fr[49] > 0 )
+
+	-- extra shear on top (smaller when the baked shapes are there)
+	local shear = has_variants and 0.35 or 1.0
 	local max_sway = S.height * 0.22 * S.sway
-	local tx = clamp( -rel_vx * 0.045 * S.sway * S.height / 18, -max_sway, max_sway )
-	local ty = clamp( -rel_vy * 0.025 * S.sway * S.height / 18, -max_sway, max_sway * 0.5 )
+	local tx = clamp( -rel_vx * 0.045 * S.sway * S.height / 18, -max_sway, max_sway ) * shear
+	local ty = clamp( -rel_vy * 0.025 * S.sway * S.height / 18, -max_sway, max_sway * 0.5 ) * shear
 	step_spring( state.sway[1], tx, ty, dt )
 	step_spring( state.sway[2], tx * 0.6, ty * 0.6, dt )
 
@@ -429,9 +541,57 @@ local function update_avatar()
 	local s1x, s1y, s1p, s1l = sway_params( r1, fr[19], state.sway[1] )
 	local s2x, s2y, s2p, s2l = sway_params( r2, fr[20], state.sway[2] )
 
+	-- ---- back arm holding the wand ----
+	local arm = AVATAR.arm
+	local arm_rect, arm_uv, arm_xf, arm_misc = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 1, 0 }, { 1, 1, 0, 0 }
+	local arm_box = nil
+	if not ( arm and S.wand_arm and S.move_wand ) and arm_root.comp and arm_root.cur_x ~= arm_root.ox then restore_arm_root() end
+	if arm and fr[21] ~= nil and arm.w > 0 and S.wand_arm then
+		local shx = ax + fr[21] * scale * facing
+		local shy = ay + fr[22] * scale
+		if S.move_wand then
+			local _, _, _, psx = EntityGetTransform( player )
+			move_arm_root( player, shx, shy, psx )
+		end
+		-- where the hand should be (world space, y down)
+		local ix, iy = get_held_item_pos( player )
+		local tdx, tdy
+		local reach = math.sqrt( arm.hand_x * arm.hand_x + arm.hand_y * arm.hand_y ) * scale
+		if ix then
+			tdx, tdy = ix - shx, iy - shy
+		else
+			-- empty hands: let the arm hang down, slightly forward
+			tdx, tdy = facing * reach * 0.25, reach
+		end
+		local dist = math.sqrt( tdx * tdx + tdy * tdy )
+		if dist < 0.01 then tdx, tdy, dist = facing * reach, 0, reach end
+		-- mirror into "facing right" space, where the arm image was baked
+		local mdx = tdx * facing
+		local target = math.atan2( tdy, mdx ) - math.atan2( arm.hand_y, arm.hand_x )
+		if state.arm_angle == nil or not ix then
+			state.arm_angle = state.arm_angle and angle_lerp( state.arm_angle, target, 0.25 ) or target
+		else
+			state.arm_angle = angle_lerp( state.arm_angle, target, 0.6 )
+		end
+		local stretch = clamp( dist / math.max( reach, 0.01 ), 0.75, 1.3 )
+		if not ix then stretch = 1 end
+		local c, sn = math.cos( state.arm_angle ), math.sin( state.arm_angle )
+		arm_rect = { arm.ox, arm.oy, arm.w, arm.h }
+		arm_uv = { arm.x / aw, arm.y / ah, ( arm.x + arm.w ) / aw, ( arm.y + arm.h ) / ah }
+		arm_xf = { shx, shy, c, sn }
+		arm_misc = { facing, 1 / ( scale * stretch ), 0, 0 }
+		-- bounding circle of the rotated arm
+		local far = 0
+		for _, p in ipairs( { { arm.ox, arm.oy }, { arm.ox + arm.w, arm.oy }, { arm.ox, arm.oy + arm.h }, { arm.ox + arm.w, arm.oy + arm.h } } ) do
+			far = math.max( far, math.sqrt( p[1] * p[1] + p[2] * p[2] ) )
+		end
+		far = far * scale * stretch
+		arm_box = { shx - far, shy - far, shx + far, shy + far }
+	end
+
 	-- bounds of all layers, padded by the sway amount
 	local bx0, by0, bx1, by1 = math.huge, math.huge, -math.huge, -math.huge
-	for _, r in ipairs( { r0, r1, r2 } ) do
+	for _, r in ipairs( { r0, r1, r2, r1h, r1v, r2h, r2v } ) do
 		if r[3] > r[1] then
 			bx0 = math.min( bx0, r[1] ); by0 = math.min( by0, r[2] )
 			bx1 = math.max( bx1, r[3] ); by1 = math.max( by1, r[4] )
@@ -443,6 +603,10 @@ local function update_avatar()
 	end
 	local pad = max_sway + 1
 	bx0, by0, bx1, by1 = bx0 - pad, by0 - pad, bx1 + pad, by1 + pad
+	if arm_box then
+		bx0 = math.min( bx0, arm_box[1] ); by0 = math.min( by0, arm_box[2] )
+		bx1 = math.max( bx1, arm_box[3] ); by1 = math.max( by1, arm_box[4] )
+	end
 
 	GameSetPostFxParameter( "vroid_cfg", 1, S.on_top and 1 or 0, S.emissive, scale )
 	local cx, cy, cw, ch = get_camera_rect()
@@ -458,6 +622,19 @@ local function update_avatar()
 	GameSetPostFxParameter( "vroid_l2_uv",   r2[5], r2[6], r2[7], r2[8] )
 	GameSetPostFxParameter( "vroid_sway1", s1x, s1y, s1p, s1l )
 	GameSetPostFxParameter( "vroid_sway2", s2x, s2y, s2p, s2l )
+	GameSetPostFxParameter( "vroid_l1h_rect", r1h[1], r1h[2], r1h[3], r1h[4] )
+	GameSetPostFxParameter( "vroid_l1h_uv",   r1h[5], r1h[6], r1h[7], r1h[8] )
+	GameSetPostFxParameter( "vroid_l1v_rect", r1v[1], r1v[2], r1v[3], r1v[4] )
+	GameSetPostFxParameter( "vroid_l1v_uv",   r1v[5], r1v[6], r1v[7], r1v[8] )
+	GameSetPostFxParameter( "vroid_l2h_rect", r2h[1], r2h[2], r2h[3], r2h[4] )
+	GameSetPostFxParameter( "vroid_l2h_uv",   r2h[5], r2h[6], r2h[7], r2h[8] )
+	GameSetPostFxParameter( "vroid_l2v_rect", r2v[1], r2v[2], r2v[3], r2v[4] )
+	GameSetPostFxParameter( "vroid_l2v_uv",   r2v[5], r2v[6], r2v[7], r2v[8] )
+	GameSetPostFxParameter( "vroid_pw", w1h, w1v, w2h, w2v )
+	GameSetPostFxParameter( "vroid_arm_rect", arm_rect[1], arm_rect[2], arm_rect[3], arm_rect[4] )
+	GameSetPostFxParameter( "vroid_arm_uv",   arm_uv[1], arm_uv[2], arm_uv[3], arm_uv[4] )
+	GameSetPostFxParameter( "vroid_arm_xf",   arm_xf[1], arm_xf[2], arm_xf[3], arm_xf[4] )
+	GameSetPostFxParameter( "vroid_arm_misc", arm_misc[1], arm_misc[2], arm_misc[3], arm_misc[4] )
 	state.was_visible = true
 end
 

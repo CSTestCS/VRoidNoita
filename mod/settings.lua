@@ -92,6 +92,20 @@ mod_settings =
 		scope = MOD_SETTING_SCOPE_RUNTIME,
 	},
 	{
+		id = "wand_arm",
+		ui_name = "Avatar arm holds the wand",
+		ui_description = "The avatar's back arm reaches for the held wand and turns with it.\nNeeds an avatar converted with 'Wand arm' ticked.",
+		value_default = true,
+		scope = MOD_SETTING_SCOPE_RUNTIME,
+	},
+	{
+		id = "move_wand",
+		ui_name = "Move the wand to the avatar's hand",
+		ui_description = "Moves the point the wand is held at (and shoots from) to the avatar's shoulder,\nso the wand sits in the avatar's hand. Turn off if wands look misplaced.",
+		value_default = true,
+		scope = MOD_SETTING_SCOPE_RUNTIME,
+	},
+	{
 		category_id = "troubleshooting",
 		ui_name = "Troubleshooting",
 		foldable = true,

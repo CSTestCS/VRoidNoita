@@ -25,15 +25,19 @@ Re-run the converter any time to change avatar, animations or quality.
   retargets the Mixamo animations to it, simulates the VRM spring bones (hair, skirt) while playing each
   animation, and renders every frame from the side with the avatar's own MToon toon shading. Parts driven
   by spring bones are rendered into separate layers: **hair** (hanging from the head) and **cloth**
-  (skirt, coat tails, ribbons, tails). All frames are packed into one texture atlas plus `avatar_data.lua`.
+  (skirt, coat tails, ribbons, tails). Each physics layer is also baked in four extra "shapes" with a steady
+  force on the spring bones (blown back, blown forward, lifted, hanging). The back arm is rendered once,
+  stretched forward with a closed fist, as its own image. All frames are packed into one texture atlas plus `avatar_data.lua`.
 * **Mod** (`mod/`): the vanilla wizard keeps running, so movement, kicks, throws and sounds behave exactly
   as in vanilla, but it is made invisible, and so are its arm and cape. The mod patches Noita's final screen shader
   (`data/shaders/post_final.frag`), which runs **once per screen pixel** and knows each pixel's world
   position. That's where the current avatar frame is drawn, so it is as sharp as your screen allows and still
   receives the game's lighting, darkness and fog. Terrain, liquids, your wand and effects are drawn in front of the avatar (configurable).
   Each frame the mod picks the avatar animation that matches the wizard's current animation, faces it
-  where you aim, and moves the hair and cloth layers with a spring simulation driven by your movement,
-  like the vanilla cape.
+  where you aim, and drives the hair and cloth with a bouncy spring simulation from your movement (running,
+  jumping, falling, turning around): it blends toward the matching baked shapes and adds a small sway on top.
+  The back arm is rotated around the avatar's shoulder so its hand holds the wand; the game's own wand anchor
+  is moved onto that shoulder, so the wand (and the spells) come from the avatar's hand.
 * **VRoidNoita.exe** (`app/`, Go): serves the converter UI on `127.0.0.1`, opens it in an Edge/Chrome app
   window (WebGL is needed for rendering), finds Noita through the Steam registry keys and
   `libraryfolders.vdf`, installs the mod and enables it in `save00/mod_config.xml` (a backup is kept as
@@ -42,8 +46,9 @@ Re-run the converter any time to change avatar, animations or quality.
 ## Limitations
 
 * The wizard's hitbox is unchanged. The avatar is only a visual replacement (default height 18 px, the wizard is ~16).
-* The wand is still held at the wizard's hand position, which does not exactly match the avatar's hand.
-* Physics layers are 2D: they sway as whole layers and do not collide with terrain the way the cape did.
+* Physics layers are 2D: they blend between pre-rendered shapes and do not collide with terrain the way the cape did.
+* If a wand looks misplaced, turn off "Move the wand to the avatar's hand" in Mod Settings (the arm then just reaches
+  for the wand where the game puts it).
 * Polymorphing shows the polymorph creature as usual. The avatar reappears when you change back.
 * Another mod that **replaces** `post_final.frag` entirely can break the avatar (mods that append to it
   are fine). A message is written to `logger.txt` in that case.
