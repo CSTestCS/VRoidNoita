@@ -11,8 +11,14 @@
 		vec4 vroid_res;
 		if( vroid_cfg.y > 0.5 )
 		{
-			vroid_res = vroid_c + vroid_fgp * ( 1.0 - vroid_c.a );     // avatar in front of everything
+			vroid_res = vroid_c + vroid_fgp * ( 1.0 - vroid_c.a );     // avatar in front of the world...
 			vroid_cover = vroid_c.a;
+			if( liquid_mask > 0.5 )                                    // ...except liquids, which partly cover it
+			{
+				float vroid_liq = 0.6 * vroid_fgp.a;
+				vroid_res = mix( vroid_res, vroid_fgp, vroid_liq );
+				vroid_cover *= 1.0 - vroid_liq;
+			}
 		}
 		else
 		{

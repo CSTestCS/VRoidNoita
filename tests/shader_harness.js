@@ -10,7 +10,8 @@ const path = require('path');
   const composite = fs.readFileSync(path.join(modDir, 'files/shader/composite.frag'), 'utf8');
   const params = JSON.parse(fs.readFileSync(paramsFile, 'utf8'));
   params.vroid_misc = [0, 0, 0, 0]; // WebGL uploads RGB in order (Noita delivers BGR, hence swap=1 in game)
-  if (onTop) params.vroid_cfg[1] = 1;
+  if (onTop === '0') params.vroid_cfg[1] = 0; // world in front
+  if (process.env.DEBUG_BOX) params.vroid_misc[2] = 1;
   const atlas = fs.readFileSync(path.join(modDir, 'files/avatar_atlas.png')).toString('base64');
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -30,9 +31,11 @@ void main() {
   vec2 world_pos = vroid_cam.xy + vec2(tex_coord_.x, 1.0 - tex_coord_.y) * vroid_cam.zw; // only for the fake terrain
   vec3 color = mix(vec3(0.25,0.32,0.45), vec3(0.1,0.12,0.2), gl_FragCoord.y / window_size.y); // "sky" background
   vec4 color_fg = vec4(0.0);
+  float liquid_mask = 0.0;
   // terrain: ground below y=263.4 and a wall block on the right, a thin "wand" crossing the avatar
   if (world_pos.y > 263.4) color_fg = vec4(0.42,0.3,0.18,1.0);
   if (world_pos.x > 166.0 && world_pos.y > 250.0) color_fg = vec4(0.35,0.25,0.15,1.0);
+  if (world_pos.y > 259.0 && world_pos.y < 263.4 && world_pos.x < 159.0) { color_fg = vec4(0.2,0.4,0.9,0.7); liquid_mask = 1.0; } // water
   if (abs(world_pos.y - 256.0) < 0.5 && world_pos.x > 154.0 && world_pos.x < 162.0) color_fg = vec4(0.9,0.2,0.9,1.0);
 ${composite}
   color = color_fg.rgb * color_fg.a + color * (1.0 - color_fg.a);

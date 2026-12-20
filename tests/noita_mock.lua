@@ -23,6 +23,13 @@ function ModTextFileGetContent(p)
   return readfile(resolve(p))
 end
 function ModTextFileSetContent(p, s) overrides[p] = s end
+-- reads the PNG header to report the size, like the game does
+function ModImageMakeEditable(p, w, h)
+  local data = readfile(resolve(p))
+  if not data or data:sub(2, 4) ~= "PNG" then return 0, 0, 0 end
+  local function u32(o) local a, b, c, d = data:byte(o, o + 3); return ((a * 256 + b) * 256 + c) * 256 + d end
+  return 1, u32(17), u32(21)
+end
 local loaded = {}
 function dofile_once(p) if loaded[p] == nil then loaded[p] = dofile(resolve(p)) or true end return loaded[p] end
 local real_dofile = dofile

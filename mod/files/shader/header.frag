@@ -53,7 +53,15 @@ vec4 vroid_sample( vec2 wp, vec2 world_per_screen_px )
 {
 	if( vroid_cfg.x < 0.5 ) return vec4( 0.0 );
 	if( wp.x < vroid_bounds.x || wp.y < vroid_bounds.y || wp.x > vroid_bounds.z || wp.y > vroid_bounds.w ) return vec4( 0.0 );
-	if( vroid_misc.z > 0.5 ) return vec4( 0.35, 0.0, 0.35, 0.35 ); // debug: translucent magenta box where the avatar should be
+	if( vroid_misc.z > 0.5 )
+	{
+		// debug: magenta box where the avatar should be, with the whole atlas stretched over it
+		vec2 l = ( wp - vroid_bounds.xy ) / max( vroid_bounds.zw - vroid_bounds.xy, vec2( 0.001 ) );
+		vec4 a = texture2D( vroid_tex, l );
+		if( vroid_misc.x > 0.5 ) a.rgb = a.bgr;
+		vec4 box = vec4( 0.35, 0.0, 0.35, 0.35 );
+		return vec4( a.rgb * a.a, a.a ) + box * ( 1.0 - a.a );
+	}
 
 	vec4 c;
 	// when the screen is coarser than the atlas, supersample to avoid shimmering

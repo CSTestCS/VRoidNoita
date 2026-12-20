@@ -84,6 +84,22 @@ do
 	end
 end
 
+-- Register the atlas with the ModImage system during init (only possible here). Other mods that pass
+-- images to post_final.frag do this; it also tells us whether the PNG could be loaded at all.
+ATLAS_OK = false
+if AVATAR and ModImageMakeEditable then
+	local ok, id, w, h = pcall( ModImageMakeEditable, AVATAR.atlas, 0, 0 )
+	if ok and id and id ~= 0 then
+		ATLAS_OK = true
+		print( TAG .. "atlas loaded: " .. tostring( AVATAR.atlas ) .. " " .. tostring( w ) .. "x" .. tostring( h ) )
+		if w ~= AVATAR.atlas_w or h ~= AVATAR.atlas_h then
+			print( TAG .. "WARNING: atlas size " .. tostring( w ) .. "x" .. tostring( h ) .. " does not match avatar_data.lua (" .. tostring( AVATAR.atlas_w ) .. "x" .. tostring( AVATAR.atlas_h ) .. "). Reinstall with VRoidNoita.exe." )
+		end
+	else
+		print( TAG .. "ERROR: could not load " .. tostring( AVATAR.atlas ) .. " (" .. tostring( id ) .. "). Reinstall with VRoidNoita.exe." )
+	end
+end
+
 -- Noita player animation -> avatar slot
 local NOITA_TO_SLOT = {
 	stand = "idle", lower_head = "idle", raise_head = "idle", idle_hold = "idle", move_item = "idle",
@@ -158,7 +174,7 @@ local function refresh_settings()
 	S.enabled       = setting( "enabled", true )
 	S.height        = tonumber( setting( "avatar_height", AVATAR and AVATAR.default_height or 18 ) ) or 18
 	S.y_offset      = tonumber( setting( "y_offset", 0 ) ) or 0
-	S.on_top        = setting( "on_top", false )
+	S.on_top        = not setting( "world_in_front", false )
 	S.emissive      = ( tonumber( setting( "self_illumination", 35 ) ) or 35 ) / 100
 	S.sway          = ( tonumber( setting( "sway_strength", 100 ) ) or 100 ) / 100
 	S.anim_speed    = ( tonumber( setting( "anim_speed", 100 ) ) or 100 ) / 100
@@ -339,7 +355,7 @@ local function update_avatar()
 		return
 	end
 
-	if not state.texture_bound then bind_texture() end
+	if not state.texture_bound or GameGetFrameNum() % 300 == 0 then bind_texture() end
 
 	set_sprite_alpha( player, 0 )
 	set_arm_alpha( player, S.hide_arm and 0 or 1 )

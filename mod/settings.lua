@@ -71,9 +71,9 @@ mod_settings =
 		scope = MOD_SETTING_SCOPE_RUNTIME,
 	},
 	{
-		id = "on_top",
-		ui_name = "Draw avatar in front of everything",
-		ui_description = "Off: terrain, liquids, your wand and effects are drawn in front of the avatar.\nOn: the avatar is always drawn on top.",
+		id = "world_in_front",
+		ui_name = "Draw terrain in front of the avatar",
+		ui_description = "Off (recommended): the avatar is drawn in front, like the wizard. Liquids still cover it.\nOn: everything in the world layer (terrain, cave walls, your wand) covers the avatar.",
 		value_default = false,
 		scope = MOD_SETTING_SCOPE_RUNTIME,
 	},
@@ -114,7 +114,7 @@ mod_settings =
 			{
 				id = "debug_box",
 				ui_name = "Show debug box",
-				ui_description = "Draws a pink box where the avatar should be. Useful when the avatar is invisible:\nno box = position problem, box but no avatar = texture problem.",
+				ui_description = "Draws a pink box where the avatar should be, with the whole avatar sprite sheet\nstretched inside it. No box = position problem. Box without a sprite sheet = the image does not load.",
 				value_default = false,
 				scope = MOD_SETTING_SCOPE_RUNTIME,
 			},
