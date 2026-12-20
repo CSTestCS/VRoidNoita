@@ -37,13 +37,19 @@ local function patch_shader()
 		print( TAG .. "ERROR: could not read " .. path )
 		return false
 	end
-	if string.find( src, "vroid_sample", 1, true ) then
+	if string.find( src, "vroid_sample(", 1, true ) and string.find( src, "vroid_c =", 1, true ) then
 		return true -- already patched
 	end
 
-	local header    = ModTextFileGetContent( BASE .. "files/shader/header.glsl" )
-	local composite = ModTextFileGetContent( BASE .. "files/shader/composite.glsl" )
-	local emissive  = ModTextFileGetContent( BASE .. "files/shader/emissive.glsl" )
+	-- note: Noita's file system only reads known extensions (.frag works, .glsl does not)
+	local header    = ModTextFileGetContent( BASE .. "files/shader/header.frag" )
+	local composite = ModTextFileGetContent( BASE .. "files/shader/composite.frag" )
+	local emissive  = ModTextFileGetContent( BASE .. "files/shader/emissive.frag" ) or ""
+	if type( header ) ~= "string" or not string.find( header, "vroid_sample", 1, true )
+		or type( composite ) ~= "string" or not string.find( composite, "vroid_sample", 1, true ) then
+		print( TAG .. "ERROR: could not read the mod's shader files in files/shader/. Reinstall the mod with VRoidNoita.exe. Avatar disabled." )
+		return false
+	end
 
 	local ok1, ok2
 	src, ok1 = insert_before( src, { "void main()", "void main(" }, header )
@@ -448,6 +454,7 @@ function OnWorldInitialized()
 	if AVATAR then bind_texture() end
 	if not SHADER_PATCHED then
 		GamePrint( "VRoid Avatar: could not patch the screen shader, see logger.txt" )
+		print( TAG .. "the wizard stays visible because the avatar cannot be drawn" )
 	elseif not AVATAR then
 		GamePrint( "VRoid Avatar: no avatar installed - run the VRoid Noita Converter" )
 	end

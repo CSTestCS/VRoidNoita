@@ -1,4 +1,4 @@
-// Renders the mod's real GLSL (header.glsl + composite.glsl) in WebGL with parameters produced by
+// Renders the mod's real GLSL (header.frag + composite.frag) in WebGL with parameters produced by
 // tests/noita_mock.lua, to check placement, mirroring, layers and occlusion without running Noita.
 // usage: node tests/shader_harness.js <mod_dir> <params.json> <out.png> [onTop]
 const { chromium } = require('playwright');
@@ -6,8 +6,8 @@ const fs = require('fs');
 const path = require('path');
 (async () => {
   const [modDir, paramsFile, out, onTop] = process.argv.slice(2);
-  const header = fs.readFileSync(path.join(modDir, 'files/shader/header.glsl'), 'utf8');
-  const composite = fs.readFileSync(path.join(modDir, 'files/shader/composite.glsl'), 'utf8');
+  const header = fs.readFileSync(path.join(modDir, 'files/shader/header.frag'), 'utf8');
+  const composite = fs.readFileSync(path.join(modDir, 'files/shader/composite.frag'), 'utf8');
   const params = JSON.parse(fs.readFileSync(paramsFile, 'utf8'));
   params.vroid_misc = [0, 0, 0, 0]; // WebGL uploads RGB in order (Noita delivers BGR, hence swap=1 in game)
   if (onTop) params.vroid_cfg[1] = 1;

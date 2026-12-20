@@ -14,7 +14,14 @@ local function resolve(path)
 end
 local function readfile(p) local f = io.open(p, "rb"); if not f then return nil end local s = f:read("*a"); f:close(); return s end
 
-function ModTextFileGetContent(p) return overrides[p] or readfile(resolve(p)) end
+-- Noita only reads files with known extensions through its virtual file system (.glsl fails in game)
+local READABLE = { lua = true, xml = true, frag = true, vert = true, csv = true, txt = true }
+function ModTextFileGetContent(p)
+  if overrides[p] then return overrides[p] end
+  local ext = p:match("%.([%w_]+)$")
+  if not READABLE[ext or ""] then print("Lua error - ModTextFileGetContent: file cannot be read: " .. p); return nil end
+  return readfile(resolve(p))
+end
 function ModTextFileSetContent(p, s) overrides[p] = s end
 local loaded = {}
 function dofile_once(p) if loaded[p] == nil then loaded[p] = dofile(resolve(p)) or true end return loaded[p] end
