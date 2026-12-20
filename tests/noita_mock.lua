@@ -51,6 +51,9 @@ function EntityHasTag(e, t) return false end
 function EntityKill(e) for i, c in ipairs(children) do if c == e then table.remove(children, i) end end; P.cape_killed = true end
 function EntityLoad() return 0 end
 function EntityGetTransform(e) return P.x, P.y, 0, 1, 1 end
+function GameGetCameraPos() return P.x, P.y - 20 end
+function GameGetCameraBounds() return P.x - 213.5, P.y - 141, 427, 242 end
+function MagicNumbersGetValue(k) if k == "VIRTUAL_RESOLUTION_X" then return "427" elseif k == "VIRTUAL_RESOLUTION_Y" then return "242" end end
 function GameSetPostFxParameter(n, x, y, z, w) PARAMS[n] = { x, y, z, w } end
 function GameSetPostFxTextureParameter(n, f, a, b, c) TEXPARAMS[n] = f end
 

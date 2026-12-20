@@ -26,7 +26,8 @@ const path = require('path');
 uniform vec2 window_size; uniform vec2 world_viewport_size; uniform vec2 camera_pos;
 ${header}
 void main() {
-  vec2 world_pos = camera_pos + vec2(gl_FragCoord.x, window_size.y - gl_FragCoord.y) / window_size * world_viewport_size;
+  vec2 tex_coord_ = gl_FragCoord.xy / window_size; // screen uv, origin bottom left (like Noita)
+  vec2 world_pos = vroid_cam.xy + vec2(tex_coord_.x, 1.0 - tex_coord_.y) * vroid_cam.zw; // only for the fake terrain
   vec3 color = mix(vec3(0.25,0.32,0.45), vec3(0.1,0.12,0.2), gl_FragCoord.y / window_size.y); // "sky" background
   vec4 color_fg = vec4(0.0);
   // terrain: ground below y=263.4 and a wall block on the right, a thin "wand" crossing the avatar
@@ -53,6 +54,7 @@ ${composite}
     // camera: 40x30 world px around the player (zoomed in a lot compared to Noita, to inspect detail)
     const [px, py] = params.player;
     const vw = 40, vh = 30;
+    params.vroid_cam = [px - vw / 2, py - vh * 0.6, vw, vh]; // zoomed-in camera to inspect detail
     gl.uniform2f(gl.getUniformLocation(prog, 'window_size'), 640, 480);
     gl.uniform2f(gl.getUniformLocation(prog, 'world_viewport_size'), vw, vh);
     gl.uniform2f(gl.getUniformLocation(prog, 'camera_pos'), px - vw / 2, py - vh * 0.6);

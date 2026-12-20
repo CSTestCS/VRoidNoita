@@ -1,6 +1,8 @@
 
 	// ---- VRoid Avatar mod: composite the avatar into the foreground layer (before lighting) ----
-	vec4 vroid_c = vroid_sample( world_pos, world_viewport_size / window_size );
+	// tex_coord_ spans the screen (0..1, origin bottom left); the camera bounds map it to world units (y down)
+	vec2 vroid_wp = vroid_cam.xy + vec2( tex_coord_.x, 1.0 - tex_coord_.y ) * vroid_cam.zw;
+	vec4 vroid_c = vroid_cam.z > 0.0 ? vroid_sample( vroid_wp, vroid_cam.zw / window_size ) : vec4( 0.0 );
 	float vroid_cover = 0.0;
 	vec3 vroid_unlit = vec3( 0.0 );
 	if( vroid_c.a > 0.001 )

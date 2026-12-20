@@ -161,6 +161,7 @@ local function refresh_settings()
 	S.invert_facing = setting( "invert_facing", false )
 	S.swap_rb       = setting( "swap_red_blue", true )
 	S.flip_v        = setting( "flip_vertical", false )
+	S.debug         = setting( "debug_box", false )
 	S.opacity       = ( tonumber( setting( "opacity", 100 ) ) or 100 ) / 100
 end
 
@@ -271,6 +272,18 @@ local function bind_texture()
 	-- 1 = BILINEAR filtering, 1 = CLAMP_TO_EDGE wrapping (see data/scripts/lib/utilities.lua)
 	GameSetPostFxTextureParameter( "vroid_tex", AVATAR.atlas, 1, 1, false )
 	state.texture_bound = true
+end
+
+-- The visible world rectangle: the camera is centered and shows VIRTUAL_RESOLUTION_X x _Y world pixels
+-- (same method as other mods that draw world-positioned effects in post_final.frag).
+local function get_camera_rect()
+	local camx, camy = GameGetCameraPos()
+	local vw = MagicNumbersGetValue and tonumber( MagicNumbersGetValue( "VIRTUAL_RESOLUTION_X" ) ) or nil
+	local vh = MagicNumbersGetValue and tonumber( MagicNumbersGetValue( "VIRTUAL_RESOLUTION_Y" ) ) or nil
+	if vw and vh and vw > 0 and vh > 0 and camx then
+		return camx - vw / 2, camy - vh / 2, vw, vh
+	end
+	return GameGetCameraBounds()
 end
 
 local function disable_avatar()
@@ -410,7 +423,9 @@ local function update_avatar()
 	bx0, by0, bx1, by1 = bx0 - pad, by0 - pad, bx1 + pad, by1 + pad
 
 	GameSetPostFxParameter( "vroid_cfg", 1, S.on_top and 1 or 0, S.emissive, scale )
-	GameSetPostFxParameter( "vroid_misc", S.swap_rb and 1 or 0, S.flip_v and 1 or 0, 0, 0 )
+	local cx, cy, cw, ch = get_camera_rect()
+	GameSetPostFxParameter( "vroid_cam", cx, cy, cw, ch )
+	GameSetPostFxParameter( "vroid_misc", S.swap_rb and 1 or 0, S.flip_v and 1 or 0, S.debug and 1 or 0, 0 )
 	GameSetPostFxParameter( "vroid_tint", 1, 1, 1, S.opacity )
 	GameSetPostFxParameter( "vroid_bounds", bx0, by0, bx1, by1 )
 	GameSetPostFxParameter( "vroid_l0_rect", r0[1], r0[2], r0[3], r0[4] )

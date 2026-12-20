@@ -5,7 +5,8 @@
 // ==========================================================================================================
 uniform sampler2D vroid_tex;
 uniform vec4 vroid_cfg;     // x: enabled, y: draw on top of the world, z: self-illumination 0..1, w: world units per atlas texel
-uniform vec4 vroid_misc;    // x: swap red/blue, y: flip atlas vertically
+uniform vec4 vroid_misc;    // x: swap red/blue, y: flip atlas vertically, z: debug box
+uniform vec4 vroid_cam;     // camera bounds in world units (x, y, w, h) from GameGetCameraBounds()
 uniform vec4 vroid_tint;    // rgb: color multiplier, a: opacity
 uniform vec4 vroid_bounds;  // world-space AABB (x0, y0, x1, y1) that contains every layer, used for early-out
 uniform vec4 vroid_l0_rect; // body layer: world rect (x0, y0, x1, y1), y grows downwards like Noita world coords
@@ -52,6 +53,7 @@ vec4 vroid_sample( vec2 wp, vec2 world_per_screen_px )
 {
 	if( vroid_cfg.x < 0.5 ) return vec4( 0.0 );
 	if( wp.x < vroid_bounds.x || wp.y < vroid_bounds.y || wp.x > vroid_bounds.z || wp.y > vroid_bounds.w ) return vec4( 0.0 );
+	if( vroid_misc.z > 0.5 ) return vec4( 0.35, 0.0, 0.35, 0.35 ); // debug: translucent magenta box where the avatar should be
 
 	vec4 c;
 	// when the screen is coarser than the atlas, supersample to avoid shimmering

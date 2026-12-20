@@ -112,6 +112,13 @@ mod_settings =
 				scope = MOD_SETTING_SCOPE_RUNTIME,
 			},
 			{
+				id = "debug_box",
+				ui_name = "Show debug box",
+				ui_description = "Draws a pink box where the avatar should be. Useful when the avatar is invisible:\nno box = position problem, box but no avatar = texture problem.",
+				value_default = false,
+				scope = MOD_SETTING_SCOPE_RUNTIME,
+			},
+			{
 				id = "flip_vertical",
 				ui_name = "Avatar is upside down",
 				ui_description = "Toggle if the avatar frames appear upside down or garbled.",
