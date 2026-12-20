@@ -81,6 +81,8 @@ func handleInstall(w http.ResponseWriter, r *http.Request) {
 	touchPing()
 	busy.Add(1)
 	defer busy.Add(-1)
+	fmt.Println("Installing the mod ...")
+	defer fmt.Println("Install request finished.")
 
 	if err := r.ParseMultipartForm(512 << 20); err != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad upload: " + err.Error()})

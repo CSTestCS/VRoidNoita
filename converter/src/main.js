@@ -387,8 +387,7 @@ async function build({ install = true } = {}) {
       fd.append('data', new Blob([lua], { type: 'text/plain' }), 'avatar_data.lua');
       fd.append('noitaPath', $('noitaPath').value);
       fd.append('enable', $('enableMod').checked ? '1' : '0');
-      const res = await fetch('/api/install', { method: 'POST', body: fd });
-      const j = await res.json();
+      const { res, j } = await postInstall(fd);
       if (!res.ok || !j.ok) throw new Error(j.error || 'install failed');
       setStatus(`Done! ${summary}\n${j.message}`, 'ok');
     } else if (install) {
@@ -420,6 +419,33 @@ function saveBlob(blob, name) {
 // ---------------------------------------------------------------------------------------------
 // backend (VRoidNoita.exe)
 // ---------------------------------------------------------------------------------------------
+function startKeepAlive() {
+  const url = new URL('/api/ping', location.href).href;
+  try {
+    const src = `setInterval(() => fetch(${JSON.stringify(url)}).catch(() => {}), 5000);`;
+    new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  } catch {
+    setInterval(() => fetch('/api/ping').catch(() => {}), 5000);
+  }
+}
+
+async function postInstall(fd) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch('/api/install', { method: 'POST', body: fd });
+      let j = null;
+      try { j = await res.json(); } catch { j = { ok: false, error: `the converter app answered with HTTP ${res.status}` }; }
+      return { res, j };
+    } catch (e) {
+      lastErr = e;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  throw new Error(`could not reach VRoidNoita.exe (${lastErr && lastErr.message}). Is its console window still open? ` +
+    'Use "Save files" to keep the result, then restart VRoidNoita.exe and build again.');
+}
+
 async function initBackend() {
   try {
     const res = await fetch('/api/info');
@@ -432,8 +458,9 @@ async function initBackend() {
       : 'Noita was not found automatically. Press "Browse..." and pick the folder that contains noita.exe.';
     if (info.noitaRunning) $('noitaInfo').textContent += ' Noita is running: close it before installing so the mod list is not overwritten.';
     $('version').textContent = info.version ? 'v' + info.version : '';
-    // tell VRoidNoita.exe the window is still open
-    setInterval(() => fetch('/api/ping').catch(() => {}), 5000);
+    // tell VRoidNoita.exe the window is still open. A worker keeps pinging even while the page is busy
+    // building (the main thread can be blocked for a long time while packing the atlas).
+    startKeepAlive();
   } catch {
     state.backend = null;
     $('installBox').classList.add('nobackend');

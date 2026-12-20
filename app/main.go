@@ -31,6 +31,7 @@ type options struct {
 	noBrowser bool
 	noitaPath string
 	saveDir   string
+	idleExit  time.Duration
 }
 
 var opts options
@@ -40,6 +41,7 @@ func main() {
 	flag.BoolVar(&opts.noBrowser, "no-browser", false, "do not open a browser window")
 	flag.StringVar(&opts.noitaPath, "noita", "", "Noita install folder (skips auto detection)")
 	flag.StringVar(&opts.saveDir, "save-dir", "", "Noita save folder that holds save00 (for testing)")
+	flag.DurationVar(&opts.idleExit, "idle-exit", 0, "with --no-browser: quit after this long without page activity (testing)")
 	flag.Parse()
 
 	fmt.Println("==============================================")
@@ -54,6 +56,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", noCache(http.FileServer(http.FS(web))))
 	registerAPI(mux)
+	handler := recoverPanics(mux)
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", opts.port))
 	if err != nil {
@@ -63,13 +66,18 @@ func main() {
 	fmt.Println("Converter UI:", url)
 
 	go func() {
-		if err := http.Serve(ln, mux); err != nil {
+		if err := http.Serve(ln, handler); err != nil {
 			fatal("server error: %v", err)
 		}
 	}()
 
 	if opts.noBrowser {
 		fmt.Println("Running without a browser window (--no-browser). Press Ctrl+C to quit.")
+		if opts.idleExit > 0 {
+			waitForIdle(opts.idleExit)
+			fmt.Println("No page activity, exiting.")
+			return
+		}
 		select {}
 	}
 
@@ -82,11 +90,11 @@ func main() {
 		fmt.Println("The converter window is open. This console closes when you close that window.")
 		proc.Wait()
 		// Edge/Chrome can hand the window to another process; keep serving while the page still pings us.
-		waitForIdle(20 * time.Second)
+		waitForIdle(3 * time.Minute)
 		return
 	}
-	fmt.Println("Keep this window open while you use the converter. It closes itself a minute after the page is closed.")
-	waitForIdle(60 * time.Second)
+	fmt.Println("Keep this window open while you use the converter. It closes itself a few minutes after the page is closed.")
+	waitForIdle(3 * time.Minute)
 }
 
 var (
@@ -110,6 +118,20 @@ func waitForIdle(timeout time.Duration) {
 			return
 		}
 	}
+}
+
+// recoverPanics turns an unexpected crash in a request into a readable JSON error.
+func recoverPanics(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if err := recover(); err != nil {
+				fmt.Printf("ERROR while handling %s: %v\n", r.URL.Path, err)
+				writeJSON(w, 500, map[string]any{"ok": false, "error": fmt.Sprintf("internal error: %v", err)})
+			}
+		}()
+		touchPing()
+		h.ServeHTTP(w, r)
+	})
 }
 
 func noCache(h http.Handler) http.Handler {
