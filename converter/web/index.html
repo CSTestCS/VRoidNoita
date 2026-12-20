@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VRoid Noita Converter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #15120e; --panel: #211c16; --panel2: #2b241c; --line: #3d3428; --text: #eee3d0; --muted: #a89a84;
+    --accent: #d9a441; --accent2: #f0c46a; --ok: #8fd18b; --err: #ff8a7a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; color: var(--accent2); letter-spacing: .5px; }
+  header .sub { color: var(--muted); }
+  header #version { margin-left: auto; color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(420px, 560px) 1fr; gap: 16px; padding: 16px 20px; height: calc(100% - 50px); }
+  .col { overflow: auto; padding-right: 4px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  section h2 { margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent); }
+  section h2 .n { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #1a140c; text-align: center; line-height: 20px; margin-right: 6px; font-size: 12px; }
+  .drop { border: 2px dashed var(--line); border-radius: 8px; padding: 14px; text-align: center; color: var(--muted); }
+  .drop.drag { border-color: var(--accent2); background: var(--panel2); }
+  .drop label { color: var(--accent2); cursor: pointer; text-decoration: underline; }
+  .drop input { display: none; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  #avatarInfo { margin-top: 8px; color: var(--ok); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  td { padding: 3px 4px; border-top: 1px solid var(--line); }
+  td:first-child { white-space: nowrap; color: var(--muted); }
+  tr.playing td:first-child { color: var(--accent2); }
+  select, input[type=text], input[type=number] { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; width: 100%; }
+  .grid { display: grid; grid-template-columns: 170px 1fr; gap: 6px 10px; align-items: center; }
+  .grid label { color: var(--muted); }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: #1a140c; font-weight: 600; border: none; padding: 10px 18px; font-size: 15px; }
+  button.primary:hover:not(:disabled) { background: var(--accent2); }
+  button.small { padding: 2px 8px; }
+  button.active { border-color: var(--accent2); color: var(--accent2); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  progress { width: 100%; height: 10px; margin-top: 10px; accent-color: var(--accent); }
+  .status { white-space: pre-wrap; margin-top: 8px; min-height: 20px; }
+  .status.ok { color: var(--ok); }
+  .status.error { color: var(--err); }
+  .viewer { position: relative; background: radial-gradient(ellipse at 50% 40%, #2c251c, #120f0b); border: 1px solid var(--line); border-radius: 8px; height: 100%; min-height: 420px; overflow: hidden; }
+  .viewer canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #preview2d { display: none; }
+  .viewer .bar { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; align-items: center; z-index: 2; }
+  .viewer .bar span { color: var(--muted); margin-left: auto; font-size: 12px; text-align: right; }
+  .nobackend .needs-backend { opacity: .5; pointer-events: none; }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>VRoid Noita Converter</h1>
+  <span class="sub">Play Noita as your own VRoid / VRM avatar</span>
+  <span id="version"></span>
+</header>
+<main>
+  <div class="col">
+    <section>
+      <h2><span class="n">1</span>Your avatar</h2>
+      <div class="drop" id="vrmDrop">
+        Drop your <b>.vrm</b> file here or <label>browse<input type="file" id="vrmFile" accept=".vrm"></label>
+        <div class="hint">Export it from VRoid Studio with "Export as VRM" (VRM 0.x and 1.0 both work).</div>
+      </div>
+      <div id="avatarInfo"></div>
+    </section>
+
+    <section>
+      <h2><span class="n">2</span>Animations</h2>
+      <div class="drop" id="fbxDrop">
+        Drop <b>Mixamo .fbx</b> animations here or <label>browse<input type="file" id="fbxFiles" accept=".fbx" multiple></label>
+        <div class="hint">On mixamo.com: pick an animation, tick <b>In Place</b> if offered, Download as FBX (Without Skin is fine).
+          Files are matched to slots by name ("Walking.fbx", "Running.fbx", "Jump.fbx", "Falling Idle.fbx", "Flying.fbx", "Kick.fbx" ...).
+          Every slot without a Mixamo file uses a built-in animation or reuses a similar one.</div>
+      </div>
+      <table><tbody id="slots"></tbody></table>
+    </section>
+
+    <section>
+      <h2><span class="n">3</span>Quality</h2>
+      <div class="grid">
+        <label for="avatarName">Avatar name</label><input type="text" id="avatarName" value="">
+        <label for="quality">Sprite resolution</label>
+        <select id="quality">
+          <option value="160">Normal - 160 px tall (1080p)</option>
+          <option value="224" selected>High - 224 px tall (1440p / 4K)</option>
+          <option value="320">Ultra - 320 px tall (4K + zoom)</option>
+        </select>
+        <label for="fps">Frame rate</label>
+        <select id="fps">
+          <option value="12">12 fps</option>
+          <option value="15" selected>15 fps</option>
+          <option value="20">20 fps</option>
+          <option value="30">30 fps (needs 8192 atlas)</option>
+        </select>
+        <label for="yaw">Turn toward viewer</label>
+        <div class="row"><input type="range" id="yaw" min="0" max="60" value="25" style="flex:1"><span id="yawValue">25°</span></div>
+        <label for="physics">Hair / skirt physics</label>
+        <label class="check"><input type="checkbox" id="physics" checked> separate layers that sway in game</label>
+        <label for="gameHeight">Height in game</label>
+        <div class="row"><input type="number" id="gameHeight" value="18" min="10" max="48" style="width:80px"><span class="hint">world pixels (wizard is about 16, can be changed later in Mod Settings)</span></div>
+        <label for="maxAtlas">Max texture size</label>
+        <select id="maxAtlas">
+          <option value="4096" selected>4096 (works on every PC)</option>
+          <option value="8192">8192 (more frames / detail)</option>
+        </select>
+      </div>
+    </section>
+
+    <section id="installBox">
+      <h2><span class="n">4</span>Install into Noita</h2>
+      <div class="grid needs-backend">
+        <label for="noitaPath">Noita folder</label>
+        <div class="row"><input type="text" id="noitaPath" placeholder="C:\Program Files (x86)\Steam\steamapps\common\Noita"><button id="browse">Browse...</button></div>
+        <label></label><label class="check"><input type="checkbox" id="enableMod" checked> enable the mod in Noita's mod list</label>
+      </div>
+      <div class="hint" id="noitaInfo"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="build" disabled>Build &amp; install</button>
+        <button id="saveFiles" disabled title="Save the generated atlas and data files">Save files</button>
+      </div>
+      <progress id="progress" value="0" max="1"></progress>
+      <div class="status" id="status">Load your avatar to begin.</div>
+    </section>
+  </div>
+  <div class="viewer">
+    <canvas id="preview"></canvas>
+    <canvas id="preview2d"></canvas>
+    <div class="bar">
+      <button id="mode3d" class="small active">3D</button>
+      <button id="modeBaked" class="small" disabled>In-game look</button>
+      <span id="previewLabel">Live 3D preview</span>
+    </div>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

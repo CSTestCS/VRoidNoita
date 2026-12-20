@@ -1,0 +1,6 @@
+<Mod
+	name="VRoid Avatar"
+	description="Replaces the player's look with your own 3D VRoid / VRM avatar, drawn at full screen resolution.\nInstall or change the avatar with the VRoid Noita Converter (VRoidNoita.exe)."
+	request_no_api_restrictions="0"
+>
+</Mod>
