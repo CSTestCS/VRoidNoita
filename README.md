@@ -43,6 +43,16 @@ Re-run the converter any time to change avatar, animations or quality.
   `libraryfolders.vdf`, installs the mod and enables it in `save00/mod_config.xml` (a backup is kept as
   `mod_config.xml.vroid-backup`).
 
+## Turning the mod off
+
+The changes the mod makes to the player (invisible wizard and arm, removed cape, moved wand anchor) are part of
+the save. Whenever you open the pause menu the mod puts the vanilla wizard back, so **Save & Quit from the pause
+menu, then disable the mod** and you get the normal wizard. Saves made with older versions of the mod are
+repaired the same way: enable this version, continue, open the pause menu, Save & Quit, then disable it.
+
+Reinstalling with VRoidNoita.exe deletes the previous `mods/vroid_avatar` folder first. `logger.txt` shows
+which build is loaded (`[vroid_avatar] avatar: <name>, built <date>`).
+
 ## Limitations
 
 * The wizard's hitbox is unchanged. The avatar is only a visual replacement (default height 18 px, the wizard is ~16).

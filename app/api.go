@@ -116,6 +116,11 @@ func handleInstall(w http.ResponseWriter, r *http.Request) {
 	defer data.Close()
 
 	modDir := filepath.Join(noitaPath, "mods", modID)
+	// start from an empty folder so files of older versions do not linger
+	if err := removeOldMod(modDir); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": "could not remove the previously installed version (" + err.Error() + "). Close Noita and try again."})
+		return
+	}
 	if err := writeModTemplate(modDir); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "could not write the mod: " + err.Error()})
 		return
@@ -178,6 +183,39 @@ func writeFileFrom(path string, src io.Reader) error {
 
 // writeModTemplate copies the embedded mod (init.lua, shaders, settings...) into modDir.
 // Generated files (atlas, avatar data) are written by the caller.
+// removeOldMod deletes a previous install of this mod. It only touches a folder named after this mod
+// inside a "mods" folder, and only if it looks like this mod (or is empty).
+func removeOldMod(modDir string) error {
+	st, err := os.Stat(modDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() || filepath.Base(modDir) != modID || filepath.Base(filepath.Dir(modDir)) != "mods" {
+		return fmt.Errorf("unexpected path %s", modDir)
+	}
+	entries, _ := os.ReadDir(modDir)
+	if len(entries) > 0 {
+		xml, err := os.ReadFile(filepath.Join(modDir, "mod.xml"))
+		if err != nil || !strings.Contains(string(xml), "VRoid Avatar") {
+			return fmt.Errorf("%s does not look like the VRoid Avatar mod, not deleting it", modDir)
+		}
+	}
+	// move it aside first: a rename either fully succeeds or leaves everything as it was
+	// (outside "mods", so a leftover copy never shows up in Noita's mod list)
+	trash := filepath.Join(filepath.Dir(filepath.Dir(modDir)), "."+modID+"_old")
+	os.RemoveAll(trash)
+	if err := os.Rename(modDir, trash); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(trash); err != nil {
+		fmt.Println("note: could not delete", trash+":", err)
+	}
+	return nil
+}
+
 func writeModTemplate(modDir string) error {
 	root := "embed/mod"
 	return fs.WalkDir(modFS, root, func(p string, d fs.DirEntry, err error) error {

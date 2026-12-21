@@ -38,7 +38,7 @@ local real_print = print
 
 -- world state
 FRAME = 0
-local P = { id = 7, x = 100, y = 200, anim = "stand", aim = 1, alpha = 1, armalpha = 1, held = true, wand_ang = 0, hox = 0, hoy = 0 }
+local P = { id = 7, x = 100, y = 200, anim = "stand", aim = 1, alpha = 1, armalpha = 1, held = true, wand_ang = 0, hox = os.getenv("LEGACY_SAVE") and -3 or 0, hoy = os.getenv("LEGACY_SAVE") and -4 or 0 }
 PARAMS, TEXPARAMS, PRINTS = {}, {}, {}
 function print(...) local t = {} for i = 1, select("#", ...) do t[#t+1] = tostring(select(i, ...)) end PRINTS[#PRINTS+1] = table.concat(t, " "); real_print("[game] " .. PRINTS[#PRINTS]) end
 function GamePrint(s) print("GamePrint: " .. s) end
@@ -61,12 +61,14 @@ function ComponentGetValue2(c, f)
   if f == "offset" then return P.hox, P.hoy end
 end
 function ComponentSetValue2(c, f, v, w) if f == "offset" then P.hox, P.hoy = v, w; return end if f == "alpha" then if c == 200 then P.armalpha = v else P.alpha = v end end end
-local children = { 50, 51 }
+local children = os.getenv("LEGACY_SAVE") and { 50 } or { 50, 51 }
 function EntityGetAllChildren(e) if e == P.id then return children end end
-function EntityGetName(e) if e == 50 then return "arm_r" elseif e == 51 then return "cape" end return "" end
+function EntityGetName(e) if e == 50 then return "arm_r" elseif e == 51 or e == 52 then return "cape" end return "" end
 function EntityHasTag(e, t) return false end
 function EntityKill(e) for i, c in ipairs(children) do if c == e then table.remove(children, i) end end; P.cape_killed = true end
-function EntityLoad() return 0 end
+function EntityLoad(f) P.cape_loaded = (P.cape_loaded or 0) + 1; return 52 end
+function EntitySetName() end
+function EntityAddChild(p, c) children[#children+1] = c end
 -- arm root follows the right_arm_root hotspot (+ offset unless HOTSPOT_BROKEN), the wand orbits it
 local function arm_root_pos()
   local k = os.getenv("HOTSPOT_BROKEN") and 0 or 1
@@ -120,7 +122,21 @@ if AVATAR_FILE then
   assert(TEXPARAMS.vroid_tex, "texture not bound")
   assert(P.alpha == 0, "player sprite not hidden")
   assert(P.armalpha == 0, "arm not hidden")
-  assert(P.cape_killed, "cape not removed")
+  assert(P.cape_killed or os.getenv("LEGACY_SAVE"), "cape not removed")
+  -- pause menu: the vanilla wizard must come back (that is what gets saved)
+  OnPausedChanged(true, false)
+  assert(P.alpha == 1 and P.armalpha == 1, "wizard not restored on pause")
+  assert(P.hox == 0 and P.hoy == 0, "wand anchor not restored on pause")
+  assert(P.cape_loaded == 1, "cape not restored on pause")
+  assert(PARAMS.vroid_cfg[1] == 0, "avatar still drawn while paused")
+  OnPausedChanged(false, false)
+  FRAME = FRAME + 30
+  OnWorldPostUpdate()
+  assert(P.alpha == 0 and PARAMS.vroid_cfg[1] == 1, "avatar not back after unpausing")
+  -- inventory pause must not touch anything
+  OnPausedChanged(true, true)
+  assert(P.alpha == 0, "inventory pause restored the wizard")
+  OnPausedChanged(false, true)
   for _, p in ipairs(PRINTS) do assert(not p:find("error"), "runtime error printed: " .. p) end
   real_print("runtime simulation OK")
 end

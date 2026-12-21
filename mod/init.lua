@@ -358,6 +358,10 @@ local function find_arm_entity( player )
 end
 
 local function restore_arm_root()
+	if not arm_root.comp then
+		local player = get_player()
+		arm_root.comp = player and EntityGetFirstComponentIncludingDisabled( player, "HotspotComponent", "right_arm_root" ) or nil
+	end
 	if arm_root.comp then
 		pcall( ComponentSetValue2, arm_root.comp, "offset", arm_root.ox, arm_root.oy )
 		arm_root.cur_x, arm_root.cur_y = arm_root.ox, arm_root.oy
@@ -370,8 +374,10 @@ local function move_arm_root( player, want_x, want_y, sx )
 	local arm_e = find_arm_entity( player )
 	if not comp or not arm_e then return end
 	if comp ~= arm_root.comp then
+		-- the vanilla player has no offset on this hotspot; using 0,0 (not the saved value) also repairs
+		-- saves made by an older version of this mod
 		local ox, oy = ComponentGetValue2( comp, "offset" )
-		arm_root = { comp = comp, ox = ox or 0, oy = oy or 0, cur_x = ox or 0, cur_y = oy or 0, frames = 0, err0 = nil, failed = false }
+		arm_root = { comp = comp, ox = 0, oy = 0, cur_x = ox or 0, cur_y = oy or 0, frames = 0, err0 = nil, failed = false }
 	end
 	local rx, ry = EntityGetTransform( arm_e )
 	local ex, ey = want_x - rx, want_y - ry
@@ -650,11 +656,47 @@ function OnWorldInitialized()
 		print( TAG .. "the wizard stays visible because the avatar cannot be drawn" )
 	elseif not AVATAR then
 		GamePrint( "VRoid Avatar: no avatar installed - run the VRoid Noita Converter" )
+	else
+		print( TAG .. "avatar: " .. tostring( AVATAR.name ) .. ", built " .. tostring( AVATAR.built or "?" ) )
+	end
+end
+
+-- Everything the mod changes on the player (invisible sprite and arm, removed cape, moved wand anchor) is
+-- stored in the save. Noita saves when you quit from the pause menu, so whenever the real pause menu opens
+-- the vanilla wizard is put back: a save made there is a normal vanilla save, and turning the mod off later
+-- gives you the normal wizard. The avatar comes back as soon as the game continues.
+local function restore_vanilla_player()
+	local player = get_player()
+	if not player then return end
+	restore_arm_root()
+	set_sprite_alpha( player, 1 )
+	set_arm_alpha( player, 1 )
+	if cape_removed_by_us[ player ] and find_cape( player ) == nil then
+		local x, y = EntityGetTransform( player )
+		local new_cape = EntityLoad( "data/entities/verlet_chains/cape/cape.xml", x, y )
+		if new_cape and new_cape ~= 0 then
+			EntitySetName( new_cape, "cape" )
+			EntityAddChild( player, new_cape )
+		end
+	end
+	cape_removed_by_us[ player ] = nil
+	disable_avatar()
+end
+
+function OnPausedChanged( is_paused, is_inventory_pause )
+	if is_inventory_pause then return end
+	if is_paused then
+		local ok, err = pcall( restore_vanilla_player )
+		if not ok then print( TAG .. "could not restore the wizard: " .. tostring( err ) ) end
+	else
+		settings_frame = -1000 -- settings may have been changed in the pause menu
 	end
 end
 
 function OnPlayerSpawned( player_entity )
 	state.last_x = nil
+	-- the vanilla wizard always has a cape: if it is missing, an earlier session of this mod removed it
+	if find_cape( player_entity ) == nil then cape_removed_by_us[ player_entity ] = true end
 	refresh_settings()
 end
 

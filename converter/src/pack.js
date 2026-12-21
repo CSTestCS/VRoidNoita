@@ -129,6 +129,7 @@ export function buildLua({ name, author, atlasPath, plan, heightPx, defaultHeigh
   lines.push('\tformat = 2,');
   lines.push(`\tname = ${luaString(name)},`);
   lines.push(`\tauthor = ${luaString(author || '')},`);
+  lines.push(`\tbuilt = ${luaString(new Date().toLocaleString())},`);
   lines.push(`\tatlas = ${luaString(atlasPath)},`);
   lines.push(`\tatlas_w = ${plan.width}, atlas_h = ${plan.height},`);
   lines.push(`\theight_px = ${num(heightPx)},`);
